@@ -6,8 +6,24 @@ import Header from '../../../../components/Header';
 import { PaperClipIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import { analyzePriority, analyzeDocument, translateTamilToEnglish } from '../../../../lib/ai-utils';
 
+interface Category {
+  id: number;
+  name: string;
+}
+
+interface DocumentAnalysis {
+  summary: string;
+  keywords: string[];
+  sentiment: 'positive' | 'negative' | 'neutral';
+  extractedText: string;
+}
+
+function getErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : 'An unexpected error occurred.';
+}
+
 export default function GrievanceSubmissionForm() {
-  const [categories, setCategories] = useState<any[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
   const [formData, setFormData] = useState({
     title: '',
     description: '',
@@ -22,12 +38,7 @@ export default function GrievanceSubmissionForm() {
   const [fileError, setFileError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [documentAnalysis, setDocumentAnalysis] = useState<{
-    summary: string;
-    keywords: string[];
-    sentiment: 'positive' | 'negative' | 'neutral';
-    extractedText: string;
-  } | null>(null);
+  const [documentAnalysis, setDocumentAnalysis] = useState<DocumentAnalysis | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
 
   useEffect(() => {
@@ -50,57 +61,41 @@ export default function GrievanceSubmissionForm() {
     }
   };
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const selectedFile = e.target.files?.[0];
-    if (!selectedFile) return;
+  const analyzeSelectedFile = async (selectedFile: File) => {
     if (selectedFile.size > 5 * 1024 * 1024) {
       setFileError('File size exceeds 5MB.');
+      setDocumentAnalysis(null);
       return;
     }
+
     setFile(selectedFile);
     setFileError(null);
+    setDocumentAnalysis(null);
 
-    // Upload to server-side API for analysis
     try {
       setIsAnalyzing(true);
-      const formData = new FormData();
-      formData.append('file', selectedFile);
-
-      const res = await fetch('/api/analyze-document', {
-        method: 'POST',
-        body: formData,
-      });
-
-      const analysis = await res.json();
-      if (analysis.error) {
-        setFileError('Failed to analyze document: ' + analysis.error);
-        setDocumentAnalysis(null);
-      } else {
-        setDocumentAnalysis({
-          summary: analysis.summary,
-          keywords: analysis.keywords,
-          sentiment: analysis.sentiment,
-          extractedText: analysis.extractedText,
-        });
-      }
-    } catch (error) {
-      setFileError('Failed to analyze document. Please try again.');
+      const analysis = await analyzeDocument(selectedFile);
+      setDocumentAnalysis(analysis);
+    } catch (caught: unknown) {
+      setFileError(getErrorMessage(caught));
       setDocumentAnalysis(null);
     } finally {
       setIsAnalyzing(false);
     }
   };
 
-  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const selectedFile = e.target.files?.[0];
+    if (selectedFile) {
+      await analyzeSelectedFile(selectedFile);
+    }
+  };
+
+  const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     const droppedFile = e.dataTransfer.files?.[0];
     if (droppedFile) {
-      if (droppedFile.size > 5 * 1024 * 1024) {
-        setFileError('File size exceeds 5MB.');
-        return;
-      }
-      setFile(droppedFile);
-      setFileError(null);
+      await analyzeSelectedFile(droppedFile);
     }
   };
 
@@ -111,21 +106,22 @@ export default function GrievanceSubmissionForm() {
   const removeFile = () => {
     setFile(null);
     setFileError(null);
+    setDocumentAnalysis(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  const handleDescriptionChange = async (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    const newDescription = e.target.value;
-    setFormData({ ...formData, description: newDescription });
-    
-    // Analyze priority based on description
-    if (newDescription.length > 10) {
-      try {
-        const priority = await analyzePriority(newDescription);
-        setFormData(prev => ({ ...prev, priority }));
-      } catch (error) {
-        console.error('Error analyzing priority:', error);
-      }
+  const handleDescriptionChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    setFormData((current) => ({ ...current, description: e.target.value }));
+  };
+
+  const updateSuggestedPriority = async () => {
+    if (formData.description.trim().length <= 10) return;
+
+    try {
+      const priority = await analyzePriority(formData.description);
+      setFormData((current) => ({ ...current, priority }));
+    } catch (caught: unknown) {
+      console.error('Error analyzing priority:', getErrorMessage(caught));
     }
   };
 
@@ -135,6 +131,8 @@ export default function GrievanceSubmissionForm() {
     setError(null);
 
     try {
+      const analyzedPriority = await analyzePriority(formData.description);
+
       // Check authentication first but don't redirect on error
       const { data: sessionData, error: authError } = await supabase.auth.getSession();
       
@@ -149,9 +147,6 @@ export default function GrievanceSubmissionForm() {
       }
 
       const userId = sessionData?.session?.user?.id;
-      if (userId) {
-        console.log('Authenticated as:', sessionData.session.user.email);
-      }
       
       let fileUrl: string | null = null;
       if (file) {
@@ -188,7 +183,7 @@ export default function GrievanceSubmissionForm() {
           language: formData.language,
           category_id: formData.category_id,
           location: formData.location,
-          priority: formData.priority,
+          priority: analyzedPriority,
           status: 'Pending' as 'Pending' | 'In Progress' | 'Resolved' | 'Closed',
           user_id: formData.isAnonymous ? null : userId,
           file_url: fileUrl,
@@ -210,10 +205,13 @@ export default function GrievanceSubmissionForm() {
         isAnonymous: false,
       });
       setFile(null);
+      setDocumentAnalysis(null);
+      setFileError(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
-    } catch (error: any) {
-      console.error('Error submitting grievance:', error);
-      setError(error.message || 'Failed to submit grievance.');
+    } catch (caught: unknown) {
+      const message = getErrorMessage(caught);
+      console.error('Error submitting grievance:', message);
+      setError(message || 'Failed to submit grievance.');
     } finally {
       setIsSubmitting(false);
     }
@@ -255,6 +253,7 @@ export default function GrievanceSubmissionForm() {
                 className="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-all duration-200"
                 value={formData.description}
                 onChange={handleDescriptionChange}
+                onBlur={() => void updateSuggestedPriority()}
               />
               <p className="mt-1 text-sm text-gray-500">
                 AI will automatically analyze the priority based on your description

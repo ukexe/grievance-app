@@ -1,7 +1,72 @@
 'use client';
+
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { supabase } from '@/lib/supabase';
+
+type UserRole = 'user' | 'employee' | 'admin';
+
+function isUserRole(value: unknown): value is UserRole {
+  return value === 'user' || value === 'employee' || value === 'admin';
+}
 
 export default function LandingPage() {
+  const router = useRouter();
+  const [checkingSession, setCheckingSession] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+
+    const redirectAuthenticatedUser = async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!active) return;
+
+      if (!session) {
+        setCheckingSession(false);
+        return;
+      }
+
+      const { data: profile, error } = await supabase
+        .from('profiles')
+        .select('role')
+        .eq('id', session.user.id)
+        .maybeSingle();
+
+      if (!active) return;
+
+      if (!error && isUserRole(profile?.role)) {
+        router.replace(`/dashboard/${profile.role}`);
+        return;
+      }
+
+      setCheckingSession(false);
+    };
+
+    void redirectAuthenticatedUser();
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_IN') {
+        void redirectAuthenticatedUser();
+      } else if (event === 'SIGNED_OUT' && active) {
+        setCheckingSession(false);
+      }
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, [router]);
+
+  if (checkingSession) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gradient-to-r from-blue-500 to-indigo-600 text-white">
+        <p className="text-lg">Checking your session...</p>
+      </div>
+    );
+  }
+
   return (
     <>
       <style jsx>{`

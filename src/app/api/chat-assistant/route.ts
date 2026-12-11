@@ -4,7 +4,7 @@ import { ChatRequest, ChatResponse, UserRole } from '@/types/chat';
 
 export async function POST(req: NextRequest) {
   try {
-    const { query, userRole, chatHistory } = await req.json() as ChatRequest;
+    const { query, userRole } = await req.json() as ChatRequest;
     
     if (!query) {
       return NextResponse.json(
@@ -19,7 +19,7 @@ export async function POST(req: NextRequest) {
     const priority = await analyzePriority(query);
     
     // Generate a response based on the query and context
-    const response = await generateChatResponse(query, userRole || 'user', keywords, sentiment, priority, chatHistory);
+    const response = await generateChatResponse(query, userRole || 'user', keywords, sentiment, priority);
     
     // Generate suggested follow-up questions
     const suggestedQuestions = generateSuggestedQuestions(query, response);
@@ -44,8 +44,7 @@ async function generateChatResponse(
   role: UserRole,
   keywords: string[],
   sentiment: string,
-  priority: string,
-  chatHistory: any[] = []
+  priority: string
 ): Promise<string> {
   const lowercaseQuery = query.toLowerCase();
   

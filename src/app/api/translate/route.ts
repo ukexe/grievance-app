@@ -6,7 +6,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const { text, from, to } = body;
     
-    if (!text) {
+    if (typeof text !== 'string' || !text.trim()) {
       return NextResponse.json({ error: 'No text provided' }, { status: 400 });
     }
 
@@ -21,10 +21,11 @@ export async function POST(req: NextRequest) {
         error: 'Unsupported language pair. Only Tamil to English is supported.' 
       }, { status: 400 });
     }
-  } catch (error: any) {
-    console.error('Translation error:', error);
+  } catch (caught: unknown) {
+    const message = caught instanceof Error ? caught.message : 'Failed to translate text';
+    console.error('Translation error:', message);
     return NextResponse.json(
-      { error: error.message || 'Failed to translate text' },
+      { error: message },
       { status: 500 }
     );
   }

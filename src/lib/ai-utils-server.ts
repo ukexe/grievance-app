@@ -7,6 +7,8 @@ const positiveWords = ['good', 'great', 'excellent', 'urgent', 'important', 'res
 const negativeWords = ['bad', 'poor', 'critical', 'danger', 'problem', 'issue', 'delay', 'unresolved', 'complaint'];
 
 export function simpleSentiment(text: string): 'positive' | 'negative' | 'neutral' {
+  if (typeof text !== 'string' || !text.trim()) return 'neutral';
+
   let score = 0;
   for (const word of text.toLowerCase().split(/\W+/)) {
     if (positiveWords.includes(word)) score++;
@@ -19,6 +21,8 @@ export function simpleSentiment(text: string): 'positive' | 'negative' | 'neutra
 
 // Simple TF-IDF-like keyword extraction
 export function extractKeywords(text: string, topN = 5): string[] {
+  if (typeof text !== 'string' || !text.trim() || topN <= 0) return [];
+
   const words = text.toLowerCase().split(/\W+/).filter(w => w.length > 3);
   const freq: Record<string, number> = {};
   words.forEach(w => { freq[w] = (freq[w] || 0) + 1; });
@@ -37,8 +41,9 @@ const priorityKeywords = {
 
 // Function to analyze text and assign priority
 export async function analyzePriority(text: string): Promise<'Low' | 'Medium' | 'High'> {
+  if (typeof text !== 'string' || !text.trim()) return 'Medium';
+
   const tokens = text.toLowerCase().split(/\W+/);
-  if (!tokens) return 'Medium';
 
   let highScore = 0;
   let mediumScore = 0;
@@ -55,6 +60,7 @@ export async function analyzePriority(text: string): Promise<'Low' | 'Medium' | 
   else if (sentiment === 'positive') lowScore += 0.5;
 
   const maxScore = Math.max(highScore, mediumScore, lowScore);
+  if (maxScore === 0) return 'Medium';
   if (maxScore === highScore) return 'High';
   if (maxScore === mediumScore) return 'Medium';
   return 'Low';
@@ -109,8 +115,6 @@ export async function analyzeDocumentServerSide(buffer: Buffer, mimetype: string
   error?: string;
 }> {
   try {
-    console.log(`Processing document with mimetype: ${mimetype}, buffer size: ${buffer.length} bytes`);
-    
     if (!buffer || buffer.length === 0) {
       throw new Error('Empty document buffer received');
     }
@@ -120,7 +124,6 @@ export async function analyzeDocumentServerSide(buffer: Buffer, mimetype: string
     }
     
     const text = await extractTextFromBuffer(buffer, mimetype);
-    console.log(`Extracted text length: ${text.length} characters`);
     
     const keywords = extractKeywords(text);
     const sentiment = simpleSentiment(text);
@@ -132,23 +135,27 @@ export async function analyzeDocumentServerSide(buffer: Buffer, mimetype: string
       sentiment,
       extractedText: text
     };
-  } catch (error: any) {
-    console.error('Error analyzing document:', error);
-    console.error('Error stack:', error.stack);
+  } catch (caught: unknown) {
+    const message = caught instanceof Error ? caught.message : 'Failed to analyze document.';
+    console.error('Error analyzing document:', message);
     return {
       summary: '',
       keywords: [],
       sentiment: 'neutral',
       extractedText: '',
-      error: error.message || 'Failed to analyze document.'
+      error: message
     };
   }
 }
 
 // Server-side implementation of Tamil to English translation using an API
 export async function translateTamilToEnglishServerSide(text: string): Promise<string> {
+  if (typeof text !== 'string' || !text.trim()) return '';
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10_000);
+
   try {
-    // Using a public translation API (this is just an example, you would use your own service)
     const response = await fetch('https://libretranslate.de/translate', {
       method: 'POST',
       body: JSON.stringify({
@@ -157,18 +164,22 @@ export async function translateTamilToEnglishServerSide(text: string): Promise<s
         target: 'en',
         format: 'text',
       }),
-      headers: { 'Content-Type': 'application/json' }
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
     });
 
     if (!response.ok) {
-      throw new Error('Translation service error');
+      throw new Error(`Translation service returned ${response.status}`);
     }
 
     const data = await response.json() as { translatedText: string };
     return data.translatedText || '';
-  } catch (error) {
-    console.error('Translation error:', error);
+  } catch (caught: unknown) {
+    const message = caught instanceof Error ? caught.message : 'Unknown translation error';
+    console.error('Translation error:', message);
     return 'Translation failed. ' + text;
+  } finally {
+    clearTimeout(timeout);
   }
 }
 

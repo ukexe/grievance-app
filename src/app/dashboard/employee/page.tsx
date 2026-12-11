@@ -1,9 +1,8 @@
 'use client';
 import { useState, useEffect } from 'react';
 import { supabase } from '../../../lib/supabase';
-import { useRouter } from 'next/navigation';
 import ProtectedRoute from '../../../components/ProtectedRoute';
-import Tree, { TreeNodeDatum } from 'react-d3-tree';
+import Tree from 'react-d3-tree';
 import Header from '../../../components/Header';
 
 interface TreeNode {
@@ -50,7 +49,6 @@ interface Notification {
 }
 
 export default function EmployeeDashboard() {
-  const router = useRouter();
   const [grievances, setGrievances] = useState<Grievance[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [profile, setProfile] = useState<{ id: string; category_id: number; designation: string; name: string; email: string } | null>(null);
@@ -613,12 +611,20 @@ export default function EmployeeDashboard() {
             <div className="bg-white rounded-lg shadow-md p-6">
               <h2 className="text-2xl font-semibold mb-4 text-gray-800">Data Analysis</h2>
               <p className="mb-4 text-gray-600">Access our data visualization tools to identify problem hotspots and trends using our K-means clustering analysis.</p>
-              <a
-                href="/dashboard/employee/problem-hotspots"
-                className="inline-block px-5 py-3 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-all duration-300 shadow-md"
-              >
-                <span className="mr-2">📊</span> View Problem Hotspots
-              </a>
+              <div className="flex flex-wrap gap-3">
+                <a
+                  href="/dashboard/employee/problem-hotspots"
+                  className="inline-block px-5 py-3 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-all duration-300 shadow-md"
+                >
+                  View Problem Hotspots
+                </a>
+                <a
+                  href="/dashboard/employee/resolved"
+                  className="inline-block px-5 py-3 bg-gray-700 text-white rounded-lg hover:bg-gray-800 transition-all duration-300 shadow-md"
+                >
+                  View Resolved Archive
+                </a>
+              </div>
             </div>
           </div>
 
@@ -690,6 +696,15 @@ export default function EmployeeDashboard() {
                               : 'N/A'}
                           </span>
                         </div>
+                      </div>
+
+                      <div className="mt-6">
+                        <a
+                          href={`/dashboard/employee/grievance/${grievance.id}`}
+                          className="flex items-center justify-center w-full px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-all duration-300"
+                        >
+                          Open Full Details
+                        </a>
                       </div>
 
                       <div className="mt-6">

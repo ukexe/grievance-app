@@ -37,39 +37,44 @@ export default function Header({
   const showNotifications = typeof externalShowNotifications !== 'undefined' ? externalShowNotifications : localShowNotifications;
 
   useEffect(() => {
-    // Only initialize notifications if external ones aren't provided
-    if (!externalNotifications) {
-      const initialize = async () => {
-        const sessionResponse = await supabase.auth.getSession();
-        const session = sessionResponse.data.session;
-
-        if (session) {
-          const channel = supabase
-            .channel('notifications')
-            .on(
-              'postgres_changes',
-              {
-                event: 'INSERT',
-                schema: 'public',
-                table: 'notifications',
-                filter: `user_id=eq.${session.user.id}`,
-              },
-              (payload) => {
-                setLocalNotifications((prev) => [payload.new as Notification, ...prev]);
-              }
-            )
-            .subscribe();
-
-          await fetchNotifications();
-
-          return () => {
-            supabase.removeChannel(channel);
-          };
-        }
-      };
-
-      initialize();
+    if (externalNotifications) {
+      return;
     }
+
+    let active = true;
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+
+    const initialize = async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!active || !session) return;
+
+      channel = supabase
+        .channel(`notifications:${session.user.id}`)
+        .on(
+          'postgres_changes',
+          {
+            event: 'INSERT',
+            schema: 'public',
+            table: 'notifications',
+            filter: `user_id=eq.${session.user.id}`,
+          },
+          (payload) => {
+            setLocalNotifications((prev) => [payload.new as Notification, ...prev]);
+          }
+        )
+        .subscribe();
+
+      await fetchNotifications();
+    };
+
+    void initialize();
+
+    return () => {
+      active = false;
+      if (channel) {
+        void supabase.removeChannel(channel);
+      }
+    };
   }, [externalNotifications]);
 
   const fetchNotifications = async () => {

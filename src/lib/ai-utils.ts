@@ -1,18 +1,19 @@
 // This file contains browser-safe utilities only. All server-side processing should be handled through API calls.
 
-// If you need browser-safe utilities, add them here. Otherwise, leave this file empty or with only browser-safe exports.
-
-export {};
-
-import { pipeline } from '@xenova/transformers';
-
-let translationPipeline: any = null;
+interface DocumentAnalysis {
+  summary: string;
+  keywords: string[];
+  sentiment: 'positive' | 'negative' | 'neutral';
+  extractedText: string;
+}
 
 // Simple keyword-based sentiment analysis
 const positiveWords = ['good', 'great', 'excellent', 'urgent', 'important', 'resolved', 'help', 'support'];
 const negativeWords = ['bad', 'poor', 'critical', 'danger', 'problem', 'issue', 'delay', 'unresolved', 'complaint'];
 
 export function simpleSentiment(text: string): 'positive' | 'negative' | 'neutral' {
+  if (typeof text !== 'string' || !text.trim()) return 'neutral';
+
   let score = 0;
   for (const word of text.toLowerCase().split(/\W+/)) {
     if (positiveWords.includes(word)) score++;
@@ -25,6 +26,8 @@ export function simpleSentiment(text: string): 'positive' | 'negative' | 'neutra
 
 // Simple TF-IDF-like keyword extraction
 export function extractKeywords(text: string, topN = 5): string[] {
+  if (typeof text !== 'string' || !text.trim() || topN <= 0) return [];
+
   const words = text.toLowerCase().split(/\W+/).filter(w => w.length > 3);
   const freq: Record<string, number> = {};
   words.forEach(w => { freq[w] = (freq[w] || 0) + 1; });
@@ -43,8 +46,9 @@ const priorityKeywords = {
 
 // Function to analyze text and assign priority
 export async function analyzePriority(text: string): Promise<'Low' | 'Medium' | 'High'> {
+  if (typeof text !== 'string' || !text.trim()) return 'Medium';
+
   const tokens = text.toLowerCase().split(/\W+/);
-  if (!tokens) return 'Medium';
 
   let highScore = 0;
   let mediumScore = 0;
@@ -64,18 +68,14 @@ export async function analyzePriority(text: string): Promise<'Low' | 'Medium' | 
 
   // Determine priority based on scores
   const maxScore = Math.max(highScore, mediumScore, lowScore);
+  if (maxScore === 0) return 'Medium';
   if (maxScore === highScore) return 'High';
   if (maxScore === mediumScore) return 'Medium';
   return 'Low';
 }
 
 // Function to analyze document content using the server API
-export async function analyzeDocument(file: File): Promise<{
-  summary: string;
-  keywords: string[];
-  sentiment: 'positive' | 'negative' | 'neutral';
-  extractedText: string;
-}> {
+export async function analyzeDocument(file: File): Promise<DocumentAnalysis> {
   try {
     const formData = new FormData();
     formData.append('file', file);
@@ -90,65 +90,40 @@ export async function analyzeDocument(file: File): Promise<{
       throw new Error(data.error || 'Failed to analyze document');
     }
 
-    return await response.json();
-  } catch (error) {
-    console.error('Error analyzing document:', error);
-    throw new Error('Failed to analyze document: ' + (error as Error).message);
+    return await response.json() as DocumentAnalysis;
+  } catch (caught: unknown) {
+    const message = caught instanceof Error ? caught.message : 'Unknown document-analysis error';
+    console.error('Error analyzing document:', message);
+    throw new Error(`Failed to analyze document: ${message}`);
   }
 }
 
-// Process image using server API
-export async function processImage(file: File): Promise<string> {
-  try {
-    const formData = new FormData();
-    formData.append('file', file);
+// Translation is handled by the server route to avoid shipping a model in the browser bundle.
+export async function translateTamilToEnglish(text: string): Promise<string> {
+  if (typeof text !== 'string' || !text.trim()) return '';
 
-    const response = await fetch('/api/process-image', {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12_000);
+
+  try {
+    const response = await fetch('/api/translate', {
       method: 'POST',
-      body: formData,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, from: 'ta', to: 'en' }),
+      signal: controller.signal,
     });
 
+    const data = await response.json() as { translatedText?: string; error?: string };
     if (!response.ok) {
-      const data = await response.json();
-      throw new Error(data.error || 'Failed to process image');
+      throw new Error(data.error || `Translation API returned ${response.status}`);
     }
 
-    const result = await response.json();
-    return result.data;
-  } catch (error) {
-    console.error('Error processing image:', error);
-    throw new Error('Failed to process image: ' + (error as Error).message);
-  }
-}
-
-// Client-side translation (using WebAssembly transformers.js)
-export async function translateTamilToEnglish(text: string): Promise<string> {
-  try {
-    // Try client-side translation first
-    if (!translationPipeline) {
-      translationPipeline = await pipeline('translation', 'Helsinki-NLP/opus-mt-ta-en');
-    }
-    const output = await translationPipeline(text);
-    return output[0]?.translation_text || '';
-  } catch (error) {
-    console.error('Client-side translation failed, using server API:', error);
-    // Fall back to server-side translation
-    try {
-      const response = await fetch('/api/translate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, from: 'ta', to: 'en' }),
-      });
-      
-      if (!response.ok) {
-        throw new Error('Translation API error');
-      }
-      
-      const data = await response.json();
-      return data.translatedText || '';
-    } catch (fallbackError) {
-      console.error('Server-side translation also failed:', fallbackError);
-      return 'Translation failed. Original text: ' + text;
-    }
+    return data.translatedText || '';
+  } catch (caught: unknown) {
+    const message = caught instanceof Error ? caught.message : 'Unknown translation error';
+    console.error('Server-side translation failed:', message);
+    return `Translation failed. Original text: ${text}`;
+  } finally {
+    clearTimeout(timeout);
   }
 } 

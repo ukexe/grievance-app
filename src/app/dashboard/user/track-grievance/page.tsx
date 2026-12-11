@@ -19,6 +19,17 @@ interface Grievance {
   profiles?: { name: string; designation: string; location: string };
 }
 
+interface RawGrievance extends Omit<Grievance, 'categories' | 'profiles'> {
+  categories: { name: string } | { name: string }[];
+  profiles?:
+    | { name: string; designation: string; location: string }
+    | Array<{ name: string; designation: string; location: string }>;
+}
+
+function firstRelation<T>(value: T | T[] | undefined): T | undefined {
+  return Array.isArray(value) ? value[0] : value;
+}
+
 export default function GrievanceTracking() {
   const [grievances, setGrievances] = useState<Grievance[]>([]);
   const [loading, setLoading] = useState(true);
@@ -53,10 +64,16 @@ export default function GrievanceTracking() {
         .order('created_at', { ascending: false });
 
       if (error) throw error;
-      setGrievances(data || []);
-    } catch (error: any) {
-      console.error('Error fetching grievances:', error);
-      setError(error.message || 'Failed to load grievances.');
+      const normalized = ((data || []) as unknown as RawGrievance[]).map((item) => ({
+        ...item,
+        categories: firstRelation(item.categories) || { name: 'Unknown' },
+        profiles: firstRelation(item.profiles),
+      }));
+      setGrievances(normalized);
+    } catch (caught: unknown) {
+      const message = caught instanceof Error ? caught.message : 'Failed to load grievances.';
+      console.error('Error fetching grievances:', message);
+      setError(message);
     } finally {
       setLoading(false);
     }
